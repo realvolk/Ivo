@@ -739,4 +739,4 @@ ivo/
 
 ## 28. License
 
-CLEAR License v1.
+GPLv3.

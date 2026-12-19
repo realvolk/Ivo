@@ -1,16 +1,3 @@
-/* Copyright (c) 2026 realvolk (Volk)
- *
- * This file is part of kiska.
- * Distributed under the terms of the CLEAR License v1.
- * See doc/LICENSE in the repository root for the full text.
- *
- * SSE2 fill_block for Argon2id.
- *
- * Separate translation unit so it can build with -msse2 while the
- * rest of the bootloader stays at -mno-sse. Ported from the PHC
- * reference's blamka-round-opt.h, SSE2 branch.
- */
-
 #include "argon2_internal.h"
 
 #include <emmintrin.h>

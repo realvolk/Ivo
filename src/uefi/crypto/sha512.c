@@ -1,14 +1,3 @@
-/* SHA-512, FIPS 180-4.
- *
- * Streaming: sha512_init once, sha512_update as many times as needed,
- * sha512_final for the 64-byte digest.
- *
- * Padding is written directly into ctx->buf, not via sha512_update.
- * sha512_update compresses the block as soon as buf_len reaches 128,
- * so it never returns with buf_len == 128. A padding loop that called
- * update and waited for 128 would spin forever.
- */
-
 #include "sha512.h"
 #include "../security/wipe.h"
 #include <string.h>

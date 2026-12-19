@@ -1,13 +1,3 @@
-/* Copyright (c) 2026 realvolk (Volk)
- *
- * This file is part of kiska.
- * Distributed under the terms of the CLEAR License v1.
- * See doc/LICENSE in the repository root for the full text.
- *
- * Ported to Ivo. Changes:
- *   - include paths rewritten for Ivo's source tree
- */
-
 /* Thin wrapper: the real implementation lives in crypto/argon2.c and
  * exposes argon2id_hash. This file exists because the Ivo source
  * tree and the build wildcard reference crypto/argon2id.c. */

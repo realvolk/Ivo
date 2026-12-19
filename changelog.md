@@ -1,5 +1,10 @@
 # Ivo Bootloader Changelog
 
+## License change — 2026-12-19
+
+- CLEAR License v1 -> GPLv3.
+- Among other things I'll be working on.
+
 ## [v1.1.7] — 2026-10-29
 
 ### Added

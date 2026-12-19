@@ -4,18 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Copyright (c) 2026 realvolk (Volk)
- *
- * This file is part of kiska.
- * Distributed under the terms of the CLEAR License v1.
- * See doc/LICENSE in the repository root for the full text.
- *
- * Ported to Ivo. Changes:
- *   - include paths rewritten for Ivo's source tree
- */
-
 /*
- * Argon2id implementation for kiska.
+ * Argon2id implementation for Ivo.
  *
  * Ported from the PHC reference implementation:
  *   Copyright 2015 Daniel Dinu, Dmitry Khovratovich,
@@ -23,7 +13,7 @@
  *   Licensed under CC0 1.0 / Apache 2.0.
  *   https://github.com/P-H-C/phc-winner-argon2
  *
- * Adapted to kiska's coding conventions:
+ * Adapted to coding conventions:
  *   - single-threaded (parallelism parameter is accepted but lanes
  *     are processed sequentially)
  *   - 0/-1 return convention with errno

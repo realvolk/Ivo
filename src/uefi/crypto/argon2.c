@@ -1,15 +1,5 @@
-/* Copyright (c) 2026 realvolk (Volk)
- *
- * This file is part of kiska.
- * Distributed under the terms of the CLEAR License v1.
- * See doc/LICENSE in the repository root for the full text.
- *
- * Ported to Ivo. Changes:
- *   - include paths rewritten for Ivo's source tree
- */
-
 /*
- * Argon2id implementation for kiska.
+ * Argon2id implementation for Ivo.
  *
  * Ported from the PHC reference implementation:
  *   Copyright 2015 Daniel Dinu, Dmitry Khovratovich,

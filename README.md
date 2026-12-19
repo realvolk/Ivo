@@ -253,4 +253,4 @@ Target: x86_64 UEFI. No BIOS, AArch64, 32-bit UEFI.
 
 ## License
 
-CLEAR License v1. See [LICENSE](LICENSE).
+GPLv3. See [LICENSE](LICENSE).
