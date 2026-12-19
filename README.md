@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>A UEFI bootloader in C</strong><br>
-  WIP.
+  It boots. Good luck if you do something wrong.
 </p>
 
 ---
@@ -118,7 +118,8 @@ cp /path/to/key.h src/uefi/security/secure_boot_pubkey.h
 # rebuild ivo.efi
 sudo tools/ivo config hash --config config.toml
 sudo tools/ivo config sign --config config.toml --key /path/to/key.sec
-sudo cp config.toml config.toml.sig /boot/efi/ivo/
+sudo cp config.toml config.toml.sig /ivo/
+# THE CONFIG LIVES UNDER ROOT.
 
 sudo sbctl sign -s ivo.efi    # if SECURE_BOOT=1
 ```
