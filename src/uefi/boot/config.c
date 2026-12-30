@@ -31,6 +31,8 @@ void *mm_alloc(size_t size);
 static entry_t entries[MAX_ENTRIES];
 static int entry_count;
 static char default_name[MAX_PATH];
+static char theme_name[32];
+static char gfx_fmt_name[16];
 static int timeout_sec;
 static int version_sec;
 static int version_given;
@@ -113,6 +115,13 @@ static int parse_bool(const char *v, int *out)
     if (strncmp(v, "true", 4) == 0 && rest_is_empty(v + 4)) { *out = 1; return 0; }
     if (strncmp(v, "false", 5) == 0 && rest_is_empty(v + 5)) { *out = 0; return 0; }
     return -1;
+}
+
+static int valid_theme(const char *v)
+{
+    return strcmp(v, "default") == 0 || strcmp(v, "nord") == 0 ||
+           strcmp(v, "gruvbox") == 0 || strcmp(v, "solarized") == 0 ||
+           strcmp(v, "highcontrast") == 0;
 }
 
 static int valid_hash(const char *h)
@@ -212,6 +221,8 @@ int config_parse(const char *data, size_t len)
     version_sec = 0;
     version_given = 0;
     default_name[0] = '\0';
+    theme_name[0] = '\0';
+    gfx_fmt_name[0] = '\0';
     error_line = 0;
 
     entry_t *current_entry = 0;
@@ -279,6 +290,21 @@ int config_parse(const char *data, size_t len)
         } else if (strcmp(key, "version") == 0) {
             if (version_given++) return -1;
             if (parse_uint(raw, 0x7FFFFFFF, &version_sec) != 0) return -1;
+        } else if (strcmp(key, "theme") == 0) {
+            if (theme_name[0]) return -1;
+            char *v = parse_string(raw);
+            if (!v || !valid_theme(v)) return -1;
+            size_t vl = strlen(v);
+            if (vl >= sizeof(theme_name)) return -1;
+            memcpy(theme_name, v, vl + 1);
+        } else if (strcmp(key, "gfx_fmt") == 0) {
+            if (gfx_fmt_name[0]) return -1;
+            char *v = parse_string(raw);
+            if (!v) return -1;
+            if (strcmp(v, "bgrx") != 0 && strcmp(v, "rgbx") != 0) return -1;
+            size_t vl = strlen(v);
+            if (vl >= sizeof(gfx_fmt_name)) return -1;
+            memcpy(gfx_fmt_name, v, vl + 1);
         } else {
             return -1;
         }
@@ -350,4 +376,14 @@ int config_get_timeout(void)
 int config_get_version(void)
 {
     return version_given ? version_sec : -1;
+}
+
+const char *config_get_theme(void)
+{
+    return theme_name[0] ? theme_name : "default";
+}
+
+const char *config_get_gfx_fmt(void)
+{
+    return gfx_fmt_name[0] ? gfx_fmt_name : "bgrx";
 }

@@ -2,7 +2,8 @@
  *
  * The trust unit is the whole config file: kernel path, initrd path,
  * cmdline, and per-file SHA-512 hashes live in config.toml, signed
- * with Ed25519. The public key is compiled in.
+ * with Ed25519. The public key is enrolled in UEFI variable
+ * IvoConfigPubKey.
  *
  * Without SECURE_BOOT the config is read unverified, and hashes are
  * checked only where an entry carries them. With SECURE_BOOT the
@@ -79,14 +80,16 @@ int sb_read_config(uint8_t **buf_out, size_t *len_out)
 #else /* SECURE_BOOT */
 
 #include "crypto/ed25519.h"
-#include "secure_boot_pubkey.h"
+#include "security/efivars.h"
 
 static int verify_signature(const uint8_t *data, size_t len,
                             const uint8_t *sig, size_t sig_len)
 {
     if (!data || !sig) return -1;
     if (sig_len != SIG_LEN) return -1;
-    return ed25519_verify(sig, data, len, ivo_pubkey) ? 0 : -1;
+    uint8_t pub[32];
+    if (ivo_configpubkey_get(pub) != 0) return -1;
+    return ed25519_verify(sig, data, len, pub) ? 0 : -1;
 }
 
 int sb_read_config(uint8_t **buf_out, size_t *len_out)

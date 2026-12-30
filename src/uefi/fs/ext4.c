@@ -309,10 +309,8 @@ static uint8_t ext4_io_buf[EXT4_MAX_BLOCK_SIZE];
 
 extern int luks_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 extern int luks_active(void);
-#ifdef LVM
 extern int lvm_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 extern int lvm_active(void);
-#endif
 
 static inline uint16_t rd16(const void *p) {
     uint16_t v; __builtin_memcpy(&v, p, 2); return v;
@@ -323,10 +321,8 @@ static int ext4_read_block(uint64_t block, void *buf)
     if (block >= ext4.total_blocks) return -1;
     uint64_t sector = block * (ext4.block_size / 512);
     uint32_t nsect  = ext4.block_size / 512;
-#ifdef LVM
     if (lvm_active())
         return lvm_read_blocks(sector, nsect, buf);
-#endif
     if (luks_active())
         return luks_read_blocks(sector, nsect, buf);
     return hal_read_blocks(ext4.dev->lba_start + sector, nsect, buf);
@@ -337,10 +333,8 @@ static int ext4_read_blocks_range(uint64_t pb, uint32_t count, void *buf)
     if (pb >= ext4.total_blocks || count > ext4.total_blocks - pb) return -1;
     uint64_t sector = pb * (ext4.block_size / 512);
     uint32_t nsect  = count * (ext4.block_size / 512);
-#ifdef LVM
     if (lvm_active())
         return lvm_read_blocks(sector, nsect, buf);
-#endif
     if (luks_active())
         return luks_read_blocks(sector, nsect, buf);
     return hal_read_blocks(ext4.dev->lba_start + sector, nsect, buf);
@@ -818,11 +812,9 @@ static int ext4_read_superblock(block_device_t *dev, uint8_t sb_buf[1024])
     ext4.dev = dev;
 
     int rc;
-#ifdef LVM
     if (lvm_active()) {
         rc = lvm_read_blocks(2, 2, sb_buf);
     } else
-#endif
     if (luks_active()) {
         rc = luks_read_blocks(2, 2, sb_buf);
     } else {

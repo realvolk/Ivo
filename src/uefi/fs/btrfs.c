@@ -6,10 +6,8 @@
 #include "fs/fs.h"
 #include "fs/btrfs.h"
 
-#ifdef LVM
 extern int lvm_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 extern int lvm_active(void);
-#endif
 
 extern int luks_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 extern int luks_active(void);
@@ -183,10 +181,8 @@ static int btrfs_read_phys(uint64_t phys, void *buf, size_t len) {
     if (len % btrfs_bs != 0) return -1;
     uint64_t sector = phys / btrfs_bs;
     uint32_t sectors = (uint32_t)(len / btrfs_bs);
-#ifdef LVM
     if (lvm_active())
         return lvm_read_blocks(sector, sectors, buf);
-#endif
     if (luks_active())
         return luks_read_blocks(sector, sectors, buf);
     if (btrfs_dev->lba_start + sector < btrfs_dev->lba_start) return -1;

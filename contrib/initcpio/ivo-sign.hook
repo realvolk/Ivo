@@ -27,43 +27,52 @@ box() {
     printf '\n'
 }
 
-hash_args=(--hash --config "$CONFIG" --root "$ROOT")
-[ -n "${SUBVOL_ROOT:-}" ] && hash_args+=(--subvol-root "$SUBVOL_ROOT")
+common_args=(--config "$CONFIG" --root "$ROOT")
+[ -n "${SUBVOL_ROOT:-}" ] && common_args+=(--subvol-root "$SUBVOL_ROOT")
 if [ -n "${ISO:-}" ]; then
     while IFS= read -r img; do
-        [ -n "$img" ] && hash_args+=(--iso "$img")
+        [ -n "$img" ] && common_args+=(--iso "$img")
     done <<< "$ISO"
 fi
 
-if ! "$IVO_SIGN" "${hash_args[@]}"; then
-    box "IVO: CONFIG HASH FAILED" \
-        "" \
-        "The kernel or initramfs on disk no longer matches the" \
-        "hashes recorded in:" \
-        "  $CONFIG" \
-        "" \
-        "The machine will NOT boot until this is fixed." \
-        "" \
-        "It is easy to beat nettles with someone else's dick." \
-        "                            - Ivo Andric" \
-        "" \
-        "Fix manually:" \
-        "  $IVO_SIGN --hash --config $CONFIG --root $ROOT" \
-        "" \
-        "Or add a fallback entry in the config that names the" \
-        "previous kernel, so a bad update can't brick the boot."
-    exit 1
-fi
-
 if [ -n "${KEY:-}" ] && [ -r "$KEY" ]; then
-    if ! "$IVO_SIGN" --sign --config "$CONFIG" --key "$KEY"; then
-        box "IVO: CONFIG SIGN FAILED" \
+    if ! "$IVO_SIGN" update --key "$KEY" "${common_args[@]}"; then
+        box "IVO: CONFIG UPDATE FAILED" \
             "" \
-            "The config was re-hashed but signing failed." \
-            "Secure Boot will refuse to load the config." \
+            "The kernel or initramfs on disk no longer matches the" \
+            "hashes recorded in:" \
+            "  $CONFIG" \
+            "" \
+            "The machine will NOT boot until this is fixed." \
+            "" \
+            "It is easy to beat nettles with someone else's dick." \
+            "                            - Ivo Andric" \
             "" \
             "Fix manually:" \
-            "  $IVO_SIGN --sign --config $CONFIG --key $KEY"
+            "  $IVO_SIGN update --key $KEY --config $CONFIG --root $ROOT" \
+            "" \
+            "Or add a fallback entry in the config that names the" \
+            "previous kernel, so a bad update can't brick the boot."
+        exit 1
+    fi
+else
+    if ! "$IVO_SIGN" update --hash-only "${common_args[@]}"; then
+        box "IVO: CONFIG HASH FAILED" \
+            "" \
+            "The kernel or initramfs on disk no longer matches the" \
+            "hashes recorded in:" \
+            "  $CONFIG" \
+            "" \
+            "The machine will NOT boot until this is fixed." \
+            "" \
+            "It is easy to beat nettles with someone else's dick." \
+            "                            - Ivo Andric" \
+            "" \
+            "Fix manually:" \
+            "  $IVO_SIGN update --hash-only --config $CONFIG --root $ROOT" \
+            "" \
+            "Or add a fallback entry in the config that names the" \
+            "previous kernel, so a bad update can't brick the boot."
         exit 1
     fi
 fi

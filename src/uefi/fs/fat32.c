@@ -82,10 +82,8 @@ static uint8_t fat32_sector_buf[SECTOR_SIZE];
 
 extern int luks_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 extern int luks_active(void);
-#ifdef LVM
 extern int lvm_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 extern int lvm_active(void);
-#endif
 
 static int read_sectors(uint32_t sector, uint32_t count, void *buf)
 {
@@ -101,12 +99,9 @@ static int read_sectors(uint32_t sector, uint32_t count, void *buf)
     while (count > 0) {
         uint32_t chunk = count > 2032 ? 2032 : count;
         int r;
-#ifdef LVM
         if (lvm_active()) {
             r = lvm_read_blocks(sector, chunk, dst);
-        } else
-#endif
-        if (luks_active()) {
+        } else if (luks_active()) {
             r = luks_read_blocks(sector, chunk, dst);
         } else {
             r = hal_read_blocks(fs.dev->lba_start + sector, chunk, dst);
@@ -122,9 +117,7 @@ static int read_sectors(uint32_t sector, uint32_t count, void *buf)
 static int write_sectors(uint32_t sector, uint32_t count, const void *buf)
 {
     if (fs.memory || !fs.dev) return -1;
-#ifdef LVM
     if (lvm_active()) return -1;
-#endif
     if (luks_active()) return -1;
     if ((uint64_t)sector + count > fs.total_sectors) return -1;
 

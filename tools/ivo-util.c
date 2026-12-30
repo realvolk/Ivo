@@ -14,7 +14,9 @@
 
 #include "ivo-util.h"
 #include "sha512.h"
-
+#include "security/ivo_guid.h"
+#include <sys/ioctl.h>
+#include <linux/fs.h>
 
 int ivo_read_fd(int fd, size_t max, uint8_t **out, size_t *len)
 {
@@ -527,4 +529,87 @@ int ivo_find_esp(char *out, size_t out_size)
     }
     fclose(f);
     return rc;
+}
+
+int ivo_efivar_read(const char *name, uint8_t *buf, size_t *len, size_t cap)
+{
+    if (!name || !buf || !len) return -1;
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "/sys/firmware/efi/efivars/%s-%s",
+                     name, IVO_GUID_STR);
+    if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+
+    uint8_t *raw = NULL;
+    size_t raw_len = 0;
+    if (ivo_read_file(path, cap + 68, &raw, &raw_len) != 0) return -1;
+    if (raw_len < 4 || raw_len - 4 > cap) { free(raw); errno = EINVAL; return -1; }
+    memcpy(buf, raw + 4, raw_len - 4);
+    *len = raw_len - 4;
+    free(raw);
+    return 0;
+}
+
+int ivo_efivar_write(const char *name, const uint8_t *data, size_t len)
+{
+    if (!name || (!data && len)) return -1;
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "/sys/firmware/efi/efivars/%s-%s",
+                     name, IVO_GUID_STR);
+    if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+
+    uint32_t attrs = 0x00000007u;
+    uint8_t *payload = malloc(4 + len);
+    if (!payload) { errno = ENOMEM; return -1; }
+    payload[0] = (uint8_t)(attrs & 0xFF);
+    payload[1] = (uint8_t)((attrs >> 8) & 0xFF);
+    payload[2] = (uint8_t)((attrs >> 16) & 0xFF);
+    payload[3] = (uint8_t)((attrs >> 24) & 0xFF);
+    memcpy(payload + 4, data, len);
+
+    int probe = open(path, O_RDONLY | O_CLOEXEC);
+    if (probe >= 0) {
+        int flags = 0;
+        if (ioctl(probe, FS_IOC_GETFLAGS, &flags) == 0 &&
+            (flags & FS_IMMUTABLE_FL)) {
+            flags &= ~FS_IMMUTABLE_FL;
+            ioctl(probe, FS_IOC_SETFLAGS, &flags);
+        }
+        close(probe);
+    }
+
+    int fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT)
+        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) { free(payload); return -1; }
+
+    int rc = write_all_fd(fd, payload, 4 + len);
+    int e = errno;
+    close(fd);
+    free(payload);
+    errno = e;
+    return rc;
+}
+
+int ivo_efivar_del(const char *name)
+{
+    if (!name) return -1;
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "/sys/firmware/efi/efivars/%s-%s",
+                     name, IVO_GUID_STR);
+    if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+
+    if (unlink(path) == 0) return 0;
+    if (errno == EPERM) {
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            int flags = 0;
+            if (ioctl(fd, FS_IOC_GETFLAGS, &flags) == 0) {
+                flags &= ~FS_IMMUTABLE_FL;
+                ioctl(fd, FS_IOC_SETFLAGS, &flags);
+            }
+            close(fd);
+            if (unlink(path) == 0) return 0;
+        }
+    }
+    return -1;
 }

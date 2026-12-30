@@ -1,5 +1,161 @@
 # Ivo Bootloader Changelog
 
+## [v1.2.0]
+
+### Added
+
+- `gfx.c` / `gfx.h`: shadow framebuffer. Drawing goes to a
+  shadow buffer; `gfx_flush()` copies to GOP. Fixes tearing
+  and the per-pixel read-modify-write on WC framebuffer memory
+  that dominated the glyph path.
+- `gfx_scroll_up()`: scroll primitive on the shadow buffer.
+  `con.c`'s `scroll_up` delegates to it.
+- `gfx_blit_glyph`: format check hoisted out of the inner loop.
+- `gfx_set_format()`: runtime pixel-format switch.
+- `frame_end()`: calls `gfx_flush()`.
+- `menu.c`, `con.c`, `shell.c`: flush at partial redraw sites
+  (row select, countdown tick, cmdline editor, shell prompt).
+- `hal/uefi.c`: `hal_getchar_timeout` polls at 1 ms instead of
+  10 ms.
+- `theme.c` / `theme.h`: `theme_init()`, `theme_apply(name)`. All
+  five themes compiled in; selected at runtime via `config.toml`.
+- `config.toml`: top-level `theme = "default"|"nord"|"gruvbox"|
+  "solarized"|"highcontrast"` and `gfx_fmt = "bgrx"|"rgbx"`.
+- `tools/ivo/`: `tools/ivo.c` split into `tools/ivosrc/` —
+  `ivo.h`, `main.c`, `config.c`, `convert.c`, `key.c`,
+  `status.c`, `install.c`, `usb.c`. Binary stays at `tools/ivo`.
+- `ivo update`: re-hash and re-sign in one call. `--key`, optional
+  `--pub` (enroll then sign), `--hash-only`, `--sign-only`.
+- `ivo make`: `key`, `config` (`--from grub|limine|refind`), `usb`,
+  `password-hash`.
+- `ivo update --pub KEY.pub`: Ed25519 config pubkey in UEFI variable
+  `IvoConfigPubKey`, via efivarfs. Replaces the compiled-in
+  `secure_boot_pubkey.h`.
+- `ivo status`: `config pubkey: enrolled ...` or `NOT ENROLLED`
+  under `SECURE_BOOT`.
+- `ivo status`: compares `kver`/`iver`/`cver` against the files on
+  disk; stale hash warns and flips the result to INCONSISTENT.
+  `--root` for non-`/` roots.
+- `ivo install`: ESP auto-detected via `ivo_find_esp` when `--esp`
+  is omitted. Warns if `IvoConfigPubKey` is not enrolled under
+  `SECURE_BOOT`.
+- `IVO_FLAGS` build metadata: `ivo_build_flags_marker` carries
+  `ver=`, `rel=`, `commit=` (`-dirty` when dirty), `date=`.
+  Makefile computes `GIT_COMMIT`, `GIT_DIRTY`, `BUILD_DATE`;
+  `ivo status` and `ivo install` print them.
+- `tests/boot-test.c`: host test for `boot.c` failure paths. Shims
+  the HAL/UI, in-memory fake fs, `setjmp`/`longjmp` out of `halt()`.
+  Covers `BAD HASH` (kernel and initrd), `NOT PE`, missing kernel,
+  `ISO mount failed`, `Chainload failed`.
+- `tests/sha1-test.c`, `tests/sha256-test.c`: FIPS 180-4 vectors,
+  padding-boundary lengths (55/56/63/64 'a'), million-'a' stream.
+- `tests/hmac-test.c`: RFC 4231 (HMAC-SHA256) and RFC 2202
+  (HMAC-SHA1) vectors, including >block-size (80/131-byte) keys.
+- `tests/pbkdf2-test.c`: RFC 6070 (HMAC-SHA1, c=1/2/4096, long
+  salt, embedded NUL) and PBKDF2-HMAC-SHA256 vectors, 40-byte
+  two-block output, `iterations=0` / `out_len=0` rejection.
+- `tests/aes-test.c`: FIPS-197 AES-128/256 known-answer vectors,
+  encrypt/decrypt round-trip, invalid key-length rejection
+  (0/15/17/24; AES-192 unsupported).
+- `tests/xts-test.c`: XTS-AES-128/256 KAT generated with the Python
+  `cryptography` library, 512- and 4096-byte unit round-trips,
+  key-length and unit-length rejection.
+
+### Changed
+
+- `boot.c`: boot failure halts instead of returning to the menu.
+  `boot_failed` prints "System halted." and halts; `status_row` /
+  `boot_status_begin` flush the panel before the halt.
+- `main.c`: `panic()` flushes before `halt()` on text-mode and GOP
+  paths.
+- `main.c`: `theme_init()` at startup; `theme_apply()`,
+  `gfx_set_format()`, `frame_init()` after `config_load()`.
+- `main.c`: under `SECURE_BOOT`, panic before any config read if
+  `IvoConfigPubKey` is not enrolled. Runs before `config_load()`, so
+  a missing pubkey reports `IvoConfigPubKey not enrolled` rather
+  than `config.toml signature invalid`.
+- `main.c`: `panic()` and `boot.c` failure paths (`boot_failed`,
+  `status_row`, `mount_entry_iso`, `boot_chainload`) mirror their
+  messages to serial via `hal_puts_serial`.
+- `secure_boot.c`: `verify_signature` reads `IvoConfigPubKey`
+  instead of the compiled-in `ivo_pubkey`.
+- `efivars.c` / `efivars.h`: `ivo_configpubkey_get`.
+- `ivo make key`: no longer writes the `.h` file. `.sec` / `.pub`
+  only.
+- `ivo-util.c`: `ivo_efivar_read` / `ivo_efivar_write` /
+  `ivo_efivar_del`.
+- LUKS and LVM are unconditional: `luks_enabled()` and
+  `lvm_init()` auto-detect from disk magic. Non-LVM disks fall
+  back to direct `fs_probe_mount()`.
+- `Makefile` / `config.mk`: only `SECURE_BOOT` and `TPM` remain
+  compile-time flags. `THEME`, `GFX_FMT`, `LUKS`, `LVM`,
+  `LUKS_USE_ARGON2` removed.
+- `Makefile`: `TESTS_BIN` gains `boot-test`, `sha1-test`,
+  `sha256-test`, `hmac-test`, `pbkdf2-test`, `aes-test`,
+  `xts-test`. `IVO_GIT_COMMIT` / `IVO_BUILD_DATE` passed via
+  `CFLAGS_EFI`.
+- `Makefile` `install` target delegates to `ivo install --efi ivo.efi`
+  with optional `ESP=`.
+- `contrib/initcpio/`: `sign.conf` and `ivo-sign.hook` updated for
+  `ivo update --key` / `--hash-only` and `/ivo/config.toml`.
+  `sign.conf` keys: `IVO_SIGN`, `CONFIG`, `ROOT`, `SUBVOL_ROOT`,
+  `KEY` (empty = hash-only), `ISO`.
+- `tools/ivosrc/config.c`: `ivo update` skips the version-bump
+  prompt when stdin is not a tty and bumps without asking.
+- `tools/ivosrc/install.c`: `add_nvram_entry` parses the boot label
+  correctly (skip `*` and spaces, first token) and deletes existing
+  `Ivo`-labelled entries before adding the new one.
+- `README.md`: rewritten for the four-verb CLI, runtime config,
+  efivar pubkey, new install sequence. `example.toml` comments
+  updated to `ivo update`; `version` documented.
+- `doc/threat-model.md`, `devnotes.md` updated for the new CLI,
+  runtime config, and efivar pubkey. `doc/spec.md` §21 updated
+  for the `IVO_FLAGS` metadata and `boot-test`.
+- Crypto review: `sha1.c`, `sha256.c`, `sha512.c`, `hmac.c`,
+  `hmac_sha1.c`, `pbkdf2.c`, `aes.c`, `xts.c`, `blake2b.c`,
+  `argon2.c`, `argon2_sse2.c`, `luks_common.c` read against
+  FIPS/RFC/reference and cross-checked with the new KATs. No
+  correctness bugs found. `ARGON2_IVO_MAX_MEMORY` over-permits
+  (4 GiB on 64-bit) but fails safely: `mm_alloc` →
+  `hal_allocate_pages` NULL → `argon2id_hash` -1.
+
+### Removed
+
+- `src/uefi/security/secure_boot_pubkey.h`.
+- `tools/ivo` subcommands `config`, `key`, `install uefi` (folded
+  into `update`, `make`, `install`). `install usb` stays.
+- `ivo key enroll` / `key unenroll` / `key show` (replaced by
+  `ivo update --pub`).
+- `aes.c` / `aes.h`: `aes_cfb128_encrypt` and its prototype. Dead
+  code; the implementation never wrote the updated IV back to the
+  caller.
+
+### Fixed
+
+- Arrow-key tearing: no intermediate framebuffer states.
+- Boot failure returning to the menu.
+- `panic()` drawing to shadow without flushing: the error text was
+  never displayed.
+- `gfx_init` shadow-buffer allocation failure falls back to text
+  mode.
+- `main.c`: `LVM=1` build panicked with `no mountable filesystem
+  found` on non-LVM disks. `lvm_init` failure now falls back to
+  direct filesystem mount.
+- `frame_init()` ran before `theme_apply()`: panels were sized with
+  the default theme and drawn with the selected theme's metrics.
+- `ivo_efivar_write`: overwriting an existing immutable efivarfs
+  variable failed with `EPERM`. Clears `FS_IMMUTABLE_FL` before
+  opening for write.
+- `install.c`: NVRAM boot path written as `\\EFI\ivo\ivo.efi`
+  (double leading backslash). Leading `/` in the relative path
+  stripped before adding the `\` prefix.
+- `usb.c`: `resolve_disk` size query failed/misreported on loop
+  devices. Reads `/sys/class/block/<name>/size` (sectors × 512)
+  instead of `BLKGETSIZE64`; `BLKSSZGET` degrades to 512 on
+  failure. Same source `find_part_node` uses for partitions.
+- `tests/btrfs-test.c`: `lvm_active` / `lvm_read_blocks` shims
+  added; `btrfs.c` referenced them and the test failed to link.
+
 ## License change — 2026-12-19
 
 - CLEAR License v1 -> GPLv3.

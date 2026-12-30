@@ -5,13 +5,13 @@
 | Layer | Mechanism | Verified by | Key |
 |---|---|---|---|
 | Firmware → Ivo | PE/COFF Authenticode | firmware | X.509 RSA-2048 in `db` |
-| Ivo → `config.toml` | Ed25519 | `secure_boot.c` | Ed25519 pubkey in `secure_boot_pubkey.h` |
+| Ivo → `config.toml` | Ed25519 | `secure_boot.c` | Ed25519 pubkey in UEFI variable `IvoConfigPubKey` |
 | Ivo → cmdline | inside signed config | `config.c` | same sig |
 | Ivo → kernel | SHA-512 (`kver`) | `boot.c` | hash in signed config |
 | Ivo → initrd | SHA-512 (`iver`) | `boot.c` | hash in signed config |
 | Ivo → chainload | SHA-512 + Authenticode | `boot.c` + firmware | hash in signed config; Authenticode in `db` |
 
-`db` and `ivo_pubkey` are independent.
+`db` and `IvoConfigPubKey` are independent.
 
 ## Firmware → Ivo
 
@@ -22,8 +22,13 @@ below assumes SB is on.
 ## Ivo → config.toml
 
 `sb_read_config` reads `/ivo/config.toml` and
-`/ivo/config.toml.sig`, verifies with `ivo_pubkey`. `config_load`
-parses exactly the verified buffer. No re-read.
+`/ivo/config.toml.sig`, verifies with the pubkey from
+`IvoConfigPubKey`. `config_load` parses exactly the verified buffer.
+No re-read.
+
+`main.c`, under `SECURE_BOOT`, reads `IvoConfigPubKey` before any
+config is read. Missing variable → `panic("IvoConfigPubKey not
+enrolled ...")` before `config_load`.
 
 Verification failure → `CONFIG_ERR_SIGNATURE` →
 `panic("config.toml signature invalid")`. No fallback to unverified
@@ -32,6 +37,15 @@ config when a signature is present but wrong.
 Without `SECURE_BOOT=1`, `sb_read_config` returns the file unverified.
 Hashes in the config are still checked; missing hashes are tolerated.
 Development mode.
+
+Key rotation (`ivo key unenroll`, `ivo key enroll --pub NEW.pub`, no
+rebuild of `ivo.efi`) does not change PCR 4. The TPM seal survives.
+
+Root can overwrite `IvoConfigPubKey` from the running OS (or from a
+live USB with SB temporarily off). Root can also overwrite
+`/ivo/config.toml`, `/ivo/config.toml.sig`, and the kernel. The
+variable is no weaker than the root filesystem it protects: an
+attacker who can rewrite `IvoConfigPubKey` already owns `/`.
 
 ## Ivo → cmdline
 
@@ -75,6 +89,18 @@ SB applies: target must be signed against `db`.
 
 Hash binds the target to the config. Firmware SB binds it to the
 machine's trust store.
+
+## Failed entries
+
+A failed entry halts. `boot_failed` prints the failed step and
+"System halted." and does not return to the menu. The menu is trusted
+UI: a failure that returned to it would let an attacker who can
+induce a failure (missing chainload target, corrupted file) keep
+choosing entries.
+
+Under `SECURE_BOOT`, an entry whose required hashes are missing is
+refused before the kernel is read (`config_entry_hashes_complete`).
+A wrong per-entry password returns to the menu so the user can retry.
 
 ## Rollback protection
 
@@ -154,6 +180,8 @@ TPM.
 - A chainloaded OS writing `Ivo/FirmwareVer` or `Ivo/ConfigVer` to
   reset rollback protection. Both are UEFI variables; every loaded
   image has write access.
+- A chainloaded OS overwriting `IvoConfigPubKey`. Same as above:
+  root-level write. The config is on root fs; root owns the machine.
 
 ## Compile-time modes
 
@@ -163,9 +191,11 @@ TPM.
 | unset | Config read unverified; present hashes checked; missing hashes tolerated. |
 | `TPM=1` | Measurement and sealed unlock compiled in. |
 | unset | Every TPM entry point is a stub. |
-| `LUKS=1` | LUKS unlock compiled in. |
-| `LVM=1` | LVM reader compiled in. |
 
-Default build (`make`): no `SECURE_BOOT`, no `TPM`, no `LUKS`, no
-`LVM`. Plain FAT32 ESP bootloader. Not a secure configuration; exists
-for development.
+Default build (`make`): no `SECURE_BOOT`, no `TPM`. Plain FAT32 ESP
+bootloader. Not a secure configuration; exists for development.
+
+LUKS, LVM, themes, and pixel format are always compiled in and
+auto-detected / runtime-configured. They have no compile-time switch
+and no trust weight: `luks_enabled()` and `lvm_init()` only decide
+how to read bytes off the disk; `config.toml` decides what to boot.

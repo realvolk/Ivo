@@ -10,17 +10,29 @@
 #ifndef IVO_BUILD_FLAGS
 #define IVO_BUILD_FLAGS ""
 #endif
+#ifndef IVO_GIT_COMMIT
+#define IVO_GIT_COMMIT "unknown"
+#endif
+#ifndef IVO_BUILD_DATE
+#define IVO_BUILD_DATE "unknown"
+#endif
+
+#define IVO_STR2(x) #x
+#define IVO_STR(x)  IVO_STR2(x)
 
 __attribute__((used))
-const char ivo_build_flags_marker[] = "IVO_FLAGS:" IVO_BUILD_FLAGS;
+const char ivo_build_flags_marker[] =
+    "IVO_FLAGS:" IVO_BUILD_FLAGS
+    " ver=" IVO_STR(IVO_VERSION)
+    " rel=" IVO_STR(IVO_RELEASE)
+    " commit=" IVO_GIT_COMMIT
+    " date=" IVO_BUILD_DATE;
 
 extern int luks_enabled(boot_context_t *ctx);
 extern int luks_unlock(boot_context_t *ctx);
-#ifdef LVM
 extern int lvm_init(boot_context_t *ctx);
 extern int lvm_lv_count(void);
 extern int lvm_lv_select(int index);
-#endif
 
 extern int hal_boot_partition_decided;
 
@@ -51,6 +63,7 @@ void ivo_main(boot_context_t *ctx)
     con_clear();
     mm_init(ctx);
     tpm_init();
+    theme_init();
 
     /* Rollback protection. TPM NV counter is the authoritative store
      * when available; the UEFI variable Ivo/FirmwareVer is the
@@ -129,9 +142,8 @@ void ivo_main(boot_context_t *ctx)
     if (!sealed_this_boot)
         tpm_measure_string(TPM_PCR_BOOTLOADER, "ivo: unseal window closed");
 
-#ifdef LVM
+    int mounted = 0;
     if (lvm_init(ctx) == 0) {
-        int mounted = 0;
         int count = lvm_lv_count();
         for (int i = 0; i < count; i++) {
             if (lvm_lv_select(i) != 0) continue;
@@ -140,19 +152,20 @@ void ivo_main(boot_context_t *ctx)
                 break;
             }
         }
-        if (!mounted) {
-            if (count > 0) lvm_lv_select(0);
-            panic("no mountable filesystem found");
-        }
-    } else {
-        panic("no mountable filesystem found");
+        if (!mounted && count > 0) lvm_lv_select(0);
     }
-#else
-    if (fs_probe_mount(&dev) != 0) {
+    if (!mounted && fs_probe_mount(&dev) != 0)
         panic("no mountable filesystem found");
+    con_clear();
+
+#ifdef SECURE_BOOT
+    {
+        uint8_t pk[32];
+        if (ivo_configpubkey_get(pk) != 0)
+            panic("IvoConfigPubKey not enrolled "
+                  "(run: ivo update --pub KEY.pub)");
     }
 #endif
-    con_clear();
 
     int cfg_rc = config_load(ctx);
     if (cfg_rc == CONFIG_ERR_SIGNATURE) {
@@ -169,6 +182,12 @@ void ivo_main(boot_context_t *ctx)
         shell_enter(ctx);
         halt();
     }
+
+    theme_apply(config_get_theme());
+    gfx_set_format(strcmp(config_get_gfx_fmt(), "rgbx") == 0
+                   ? GFX_FMT_RGBX : GFX_FMT_BGRX);
+    frame_init();
+    con_clear();
 
     /* Config rollback protection. Best-effort: the efivar can be
      * deleted by anyone with ESP write access. */
@@ -247,5 +266,6 @@ void panic(const char *msg)
     text_draw(((W - w3) / 2) << 2, y0 + 2 * lh + gap,
               l3, theme_current.fg);
 
+    gfx_flush();
     halt();
 }

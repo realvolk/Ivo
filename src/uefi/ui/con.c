@@ -13,30 +13,7 @@ static int adv(void) { return text_width(" "); }
 
 static void scroll_up(int pixels)
 {
-    int pitch_px = (int)(gfx_width());
-    uint32_t *base = (uint32_t *)0;
-    (void)base;
-    /* Shove the framebuffer up by `pixels` rows. Reaches into the
-     * raw video mode because gfx doesn't expose a scroll primitive. */
-    video_mode_t m;
-    hal_get_video_mode(&m);
-    uint32_t *fb = m.framebuffer;
-    uint32_t stride = m.pitch / 4;
-    for (uint32_t y = 0; y < m.height - (uint32_t)pixels; y++) {
-        uint32_t *d = fb + (size_t)y * stride;
-        uint32_t *s = fb + (size_t)(y + pixels) * stride;
-        for (uint32_t x = 0; x < m.width; x++) d[x] = s[x];
-    }
-    for (uint32_t y = m.height - (uint32_t)pixels; y < m.height; y++) {
-        uint32_t *d = fb + (size_t)y * stride;
-        uint32_t p = theme_current.bg;
-        uint8_t rr = (uint8_t)(p >> 24), gg = (uint8_t)(p >> 16), bb = (uint8_t)(p >> 8);
-        uint32_t px = (m.format == GFX_FMT_BGRX)
-            ? (0xFF000000u | ((uint32_t)bb << 16) | ((uint32_t)gg << 8) | rr)
-            : (0xFF000000u | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | bb);
-        for (uint32_t x = 0; x < m.width; x++) d[x] = px;
-    }
-    (void)pitch_px;
+    gfx_scroll_up(pixels, theme_current.bg);
 }
 
 void con_clear(void)
@@ -131,6 +108,7 @@ int con_read_secret(const char *label, char *out, size_t max_len, char echo)
 {
     con_puts(label);
     con_puts(": ");
+    gfx_flush();
 
     size_t idx = 0;
     for (;;) {
@@ -139,24 +117,28 @@ int con_read_secret(const char *label, char *out, size_t max_len, char echo)
         if (c == '\r' || c == '\n') {
             out[idx] = '\0';
             con_puts("\n");
+            gfx_flush();
             return (int)idx;
         }
         if (c == '\b' || c == 0x7F) {
-            if (idx > 0) { idx--; con_puts("\b \b"); }
+            if (idx > 0) { idx--; con_puts("\b \b"); gfx_flush(); }
             continue;
         }
         if ((uint8_t)c == HAL_KEY_NON_ASCII) {
             ivo_wipe(out, max_len);
             con_puts("\nNon-ASCII characters are not supported here.\n");
+            gfx_flush();
             return -1;
         }
         if (c < 0x20 || c > 0x7E) continue;
         if (idx + 1 >= max_len) {
             ivo_wipe(out, max_len);
             con_puts("\nInput too long.\n");
+            gfx_flush();
             return -1;
         }
         out[idx++] = c;
         con_putc(echo);
+        gfx_flush();
     }
 }

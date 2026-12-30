@@ -23,4 +23,6 @@ int ivo_configver_set(int v);
 int ivo_fwver_get(void);
 int ivo_fwver_set(int v);
 
+int ivo_configpubkey_get(uint8_t pub[32]);
+
 #endif

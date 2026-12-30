@@ -80,6 +80,21 @@ int ivo_var_del(const char *name)
     return -1;
 }
 
+
+#define CONFIGPUBKEY_VAR "IvoConfigPubKey"
+
+int ivo_configpubkey_get(uint8_t pub[32])
+{
+    if (!pub) return -1;
+    uint8_t buf[64];
+    size_t len = 0;
+    if (ivo_var_get(CONFIGPUBKEY_VAR, buf, &len, sizeof(buf)) != 0)
+        return -1;
+    if (len != 32) return -1;
+    memcpy(pub, buf, 32);
+    return 0;
+}
+
 #define BOOTCOUNT_VAR "Ivo/BootCount"
 
 int ivo_bootcount_get(void)

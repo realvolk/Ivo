@@ -5,6 +5,8 @@
 #include "boot/config.h"
 #include "storage/luks.h"
 #include "storage/lvm.h"
+#include "ui/frame.h"
+#include "ui/gfx.h"
 
 #include <string.h>
 
@@ -373,11 +375,9 @@ static void cmd_info(void)
     con_puts(luks_active() ? "active" : "inactive");
     con_puts("\n");
 
-#ifdef LVM
     con_puts("lvm:           ");
     con_puts(lvm_active() ? "active" : "inactive");
     con_puts("\n");
-#endif
 
 #ifdef TPM
     con_puts("tpm:           ");
@@ -620,6 +620,7 @@ void shell_enter(boot_context_t *ctx)
 
     con_clear();
     con_puts("Ivo Shell. 'help' for commands, 'exit' to return.\n");
+    gfx_flush();
 
     while (1) {
         #define SHELL_REDRAW()                                                  \
@@ -628,9 +629,11 @@ void shell_enter(boot_context_t *ctx)
                 con_clear_row();                                                \
                 con_puts("> ");                                                 \
                 for (int _i = 0; _i < idx; _i++) con_putc(cmd[_i]);             \
+                gfx_flush();                                                    \
             } while (0)
 
         con_puts("> ");
+        gfx_flush();
         ivo_wipe(cmd, sizeof(cmd));
         idx = 0;
         while (1) {

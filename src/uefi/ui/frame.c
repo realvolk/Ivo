@@ -68,7 +68,7 @@ void frame_begin(const char *title)
     frame_title(title);
 }
 
-void frame_end(void) { }
+void frame_end(void) { gfx_flush(); }
 
 void frame_sep(int row)
 {

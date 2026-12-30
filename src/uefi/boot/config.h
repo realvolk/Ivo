@@ -51,4 +51,7 @@ int      config_get_timeout(void);
  * participate in rollback protection. */
 int      config_get_version(void);
 
+const char *config_get_theme(void);
+const char *config_get_gfx_fmt(void);
+
 #endif

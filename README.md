@@ -13,17 +13,18 @@ Boots Linux on UEFI x86_64. Unlocks LUKS volumes, reads the
 filesystem inside, verifies the kernel and initrd against a signed
 config, hands control to the kernel.
 
-Targets UEFI, GPT, full-disk LUKS2. BIOS is not supported.
+Targets UEFI, GPT, full-disk LUKS2. No BIOS.
 
-Config, kernel, initrd, and chainload target are verified against a
-compiled-in public key. Kernel loaded via manual PE/COFF handoff;
-firmware Secure Boot doesn't need to accept the kernel's signature.
-Unsigned distribution kernels boot under Secure Boot.
+Config, kernel, initrd, and chainload target are verified against an
+Ed25519 public key in a UEFI variable (`IvoConfigPubKey`). Kernel
+loaded via manual PE/COFF handoff; firmware Secure Boot doesn't need
+to accept the kernel's signature. Unsigned distribution kernels boot
+under Secure Boot.
 
 ## Features
 
 - UEFI (PE/COFF) boot path
-- GOP framebuffer UI
+- GOP framebuffer UI with shadow buffer (no tearing)
 - FAT32 r/w with VFAT long names
 - ext4 read: extents, 64-bit, htree
 - BTRFS read: single-device, subvolumes, uncompressed
@@ -45,30 +46,52 @@ Unsigned distribution kernels boot under Secure Boot.
 - TPM-sealed LUKS unlock, optional PIN
 - Chainload with hash verification
 - Read-only recovery shell with hash verification and diagnostics
-- Compile-time theme and keymap selection
+- Runtime themes and pixel format (`theme`, `gfx_fmt` in `config.toml`)
 - Single Makefile
 
 ## Tools
 
-Two binaries, `tools/ivo` and `tools/ivo-build`.
+`tools/ivo` and `tools/ivo-build`.
 
-- **`ivo status`** — read-only diagnostic. Reports ESP, `ivo.efi`
-  flags, config version and signature state, TPM seal.
-- **`ivo config generate`** — scan a boot filesystem, write
-  `config.toml`.
-- **`ivo config hash` / `check`** — compute and verify
-  `kver`/`iver`/`cver`.
-- **`ivo config sign` / `verify`** — Ed25519 over `config.toml`.
-- **`ivo config convert`** — GRUB, Limine, rEFInd → `config.toml`.
-- **`ivo key gen` / `password-hash`** — Ed25519 keypair, per-entry
-  password hash.
-- **`ivo install uefi`** — install to an ESP.
-- **`ivo install usb`** — build a bootable USB stick from an ISO.
-- **`ivo-build font`** — regenerate `font_data.h` from a TTF.
-- **`ivo-build mkinitivo`** — embed a config at build time.
+### `ivo`
 
-`contrib/initcpio/`: mkinitcpio post hook. Re-hashes the config after
-kernel or initramfs rebuild.
+Defaults: config `/ivo/config.toml`, root `/`, ESP auto-detected.
+
+- **`ivo status [--esp DIR] [--efi PATH] [--boot DIR] [--root DIR] [--build-host]`**
+  Read-only diagnostic: ESP, `ivo.efi` flags, enrolled config pubkey,
+  config version, signature, stale hashes, TPM seal. Exit 0 OK,
+  1 inconsistent, 2 unknown. `--build-host` suppresses the "no
+  config" inconsistency.
+- **`ivo update [--key KEY.sec] [--pub KEY.pub] [--config CFG] [--root DIR] [--subvol-root DIR] [--iso IMG]... [--no-bump] [--hash-only | --sign-only]`**
+  Re-hash and re-sign the config. Prompts to bump the config version
+  unless `--no-bump` or stdin is not a tty. `--pub` enrolls the pubkey
+  first. `--hash-only` / `--sign-only` do one half. `--iso` supplies
+  images for `iso-boot` entries, matched by volume label.
+- **`ivo make key --out-prefix DIR/NAME [--force]`**
+  Ed25519 keypair: `NAME.sec` (0600, `seed[32] || pk[32]`) and
+  `NAME.pub`. Refuses overwrite without `--force`.
+- **`ivo make config -o FILE [--boot DIR] [--from grub|limine|refind INPUT]`**
+  Scan a boot filesystem and write `config.toml`, or convert an
+  existing GRUB/Limine/rEFInd config. Bare, prints to stdout.
+- **`ivo make password-hash [--iterations N]`**
+  Per-entry PBKDF2-HMAC-SHA256 password hash.
+- **`ivo make usb --device DEV --iso IMG [--efi PATH] [--yes]`**
+  Bootable USB stick from an ISO. Erases the target. Uses
+  `EFI/BOOT/BOOTX64.EFI` so it boots on any UEFI firmware.
+- **`ivo install [--esp DIR] [--efi PATH] [--replace-boot] [--force]`**
+  Install `ivo.efi` to `<esp>/EFI/ivo/ivo.efi` and add an NVRAM boot
+  entry. `--replace-boot` also replaces `EFI/BOOT/BOOTX64.EFI` (backs
+  up to `.bak`; don't use on dual-boot). Not touching it is deliberate.
+
+### `ivo-build`
+
+- **`ivo-build font INPUT.ttf LINE_HEIGHT BASELINE OUTPUT.h`**
+  Regenerate `font_data.h` from a TTF.
+- **`ivo-build mkinitivo --config FILE --output FILE`**
+  Embed a config at build time.
+
+`contrib/initcpio/`: mkinitcpio post hook. Re-hashes (and signs, if
+keyed) the config after kernel or initramfs rebuild.
 
 ## Install
 
@@ -76,22 +99,22 @@ kernel or initramfs rebuild.
 
 ```sh
 cp config.mk.example config.mk
-# edit config.mk
+# edit config.mk, or override on the command line
 make
 ```
 
-Output: `ivo.efi`.
+Only `SECURE_BOOT` and `TPM` are compile-time flags. LUKS, LVM,
+themes, and pixel format are auto-detected or runtime-configurable.
+`config.mk` holds `SECURE_BOOT ?= 0` and `TPM ?= 0`.
 
 ```sh
-make clean && make
-make clean && make LUKS=1 LVM=1
-make clean && make SECURE_BOOT=1 TPM=1 LUKS=1 LVM=1
-make clean && make THEME=nord LUKS=1 LVM=1
+make clean && make SECURE_BOOT=1 TPM=1
 make tools
 make tests
 ```
 
-`make clean` after any flag change.
+Output: `ivo.efi`. `make clean` after any flag change. `make
+clean-all` also removes the tools and tests.
 
 ### Install
 
@@ -101,70 +124,72 @@ sudo make install ESP=/boot/efi
 ```
 
 Installs `ivo.efi` to `<esp>/EFI/ivo/ivo.efi` and adds an NVRAM boot
-entry. `EFI/BOOT/BOOTX64.EFI` is not touched. `--replace-boot` (via
-`ivo install uefi`) is the explicit opt-in for overwriting it, with
-automatic `.bak` backup of the original.
+entry. `EFI/BOOT/BOOTX64.EFI` is not touched — `--replace-boot` (via
+`ivo install`) is the explicit opt-in, with automatic `.bak` backup.
+`sudo make uninstall ESP=/boot/efi` removes `EFI/ivo/ivo.efi`; the
+NVRAM entry is left in place.
 
-`sudo make uninstall ESP=/boot/efi` removes `EFI/ivo/ivo.efi`. The
-NVRAM entry is left in place; remove via firmware setup or
-`efibootmgr -b XXXX -B`.
-
-Generate config, hash, sign:
+Generate key, write config, enroll pubkey, hash and sign:
 
 ```sh
-sudo tools/ivo config generate --boot /boot -o config.toml
-sudo tools/ivo key gen --out-prefix /path/to/key
-cp /path/to/key.h src/uefi/security/secure_boot_pubkey.h
-# rebuild ivo.efi
-sudo tools/ivo config hash --config config.toml
-sudo tools/ivo config sign --config config.toml --key /path/to/key.sec
-sudo cp config.toml config.toml.sig /ivo/
-# THE CONFIG LIVES UNDER ROOT.
-
+sudo tools/ivo make key --out-prefix /root/ivo-key
+sudo tools/ivo make config -o /ivo/config.toml --boot /boot
+sudo tools/ivo update --key /root/ivo-key.sec --pub /root/ivo-key.pub
 sudo sbctl sign -s ivo.efi    # if SECURE_BOOT=1
 ```
 
-`ivo config hash` defaults `--root` to `/`; pass `--root` explicitly
-when hashing a different filesystem (chroot, mounted image).
-Symlinks and `..` refused. `subvol` entries resolve beneath
-`--subvol-root`. `iso-boot` entries need `--iso IMAGE`, matched by
-volume label. `--hash` rewrites atomically, no-op if every hash
-matches. `--sign` refuses a config the bootloader would reject.
+The config lives under root (`/ivo/config.toml`). `update` reads it,
+re-hashes the files named in it against `--root` (default `/`), signs
+it, and writes `config.toml.sig`. Pass `--root` when hashing a
+different filesystem (chroot, mounted image). Symlinks and `..` are
+refused. `subvol` entries resolve beneath `--subvol-root`. `iso-boot`
+entries need `--iso IMAGE`, matched by volume label.
 
-`ivo key gen` writes `key.sec` (0600, `seed[32] || pk[32]`),
-`key.pub`, `key.h`. Refuses overwrite without `--force`.
+Enroll or rotate the pubkey without rebuilding `ivo.efi`:
 
-`ivo config verify --pub key.pub` verifies the signature.
+```sh
+sudo tools/ivo update --pub /root/ivo-key.pub      # enroll
+# rotate: edit, then
+sudo tools/ivo update --key /root/new-key.sec --pub /root/new-key.pub
+```
 
-`ivo status` reports the state of the installed bootloader:
-`ivo.efi` flags, config presence and version, signature, TPM seal.
-Exit 0 = consistent, 1 = inconsistent (see warnings), 2 = cannot
-determine (no ESP, no `ivo.efi`).
+Key rotation doesn't change PCR 4, so the TPM seal survives. Enroll
+the pubkey whose bytes 32..63 match the signing key's
+`key.sec[32..63]` — a mismatched `.pub` passes the host self-check
+and fails at the bootloader (`config.toml signature invalid`).
+
+`contrib/initcpio/` hook: install
+`contrib/initcpio/ivo-sign.hook` to `/etc/initcpio/post/ivo`,
+configure `/etc/ivo/sign.conf`, and every initramfs rebuild runs
+`ivo update`. Failure prints a boxed error and exits non-zero, so
+pacman shows the hook failed. `sign.conf` keys: `IVO_SIGN`, `CONFIG`,
+`ROOT`, `SUBVOL_ROOT`, `KEY` (empty = hash-only), `ISO`.
 
 ### Install (USB)
 
 ```sh
-sudo tools/ivo install usb --device /dev/sdX --iso alpine.iso
+sudo tools/ivo make usb --device /dev/sdX --iso alpine.iso
 ```
 
 Partitions the device, formats the ESP, extracts kernel and initrd
 from the ISO, writes a config, copies the ISO to a raw partition.
-Device must be an unmounted whole disk. Boot with Secure Boot off,
-CSM off.
+Unmounted whole disk only. Boot with Secure Boot off, CSM off.
 
 ### Convert an existing config
 
 ```sh
-sudo tools/ivo config convert --from grub   /boot/grub/grub.cfg -o config.toml
-sudo tools/ivo config convert --from limine /boot/limine.cfg     -o config.toml
-sudo tools/ivo config convert --from refind /boot/refind.conf    -o config.toml
-sudo tools/ivo config hash --config config.toml
+sudo tools/ivo make config --from grub   /boot/grub/grub.cfg -o config.toml
+sudo tools/ivo make config --from limine /boot/limine.cfg     -o config.toml
+sudo tools/ivo make config --from refind /boot/refind.conf    -o config.toml
+sudo tools/ivo update --key /root/ivo-key.sec
 ```
 
 ## Configuration
 
 ```toml
-version = 1
+theme = "default"
+gfx_fmt = "bgrx"
+
 timeout = 5
 default = "linux"
 
@@ -173,34 +198,43 @@ kernel = "/boot/vmlinuz-linux"
 initrd = "/boot/initramfs-linux.img"
 options = "root=/dev/mapper/vg0-root rw"
 subvol = "@"
-kver = "<filled by ivo config hash>"
-iver = "<filled by ivo config hash>"
+kver = "<filled by ivo update>"
+iver = "<filled by ivo update>"
 
 [entries.Windows]
 type = "efi-chainload"
 path = "/EFI/Microsoft/Boot/bootmgfw.efi"
-cver = "<filled by ivo config hash>"
+cver = "<filled by ivo update>"
 ```
 
 Strict TOML subset: global keys, then `[entries.<name>]` sections. No
 arrays, nested tables, inline tables, multi-line strings, scripting.
 Tools and bootloader share the parser.
 
+`version` is managed by `ivo update` (bumped on each `update` unless
+`--no-bump`). `kver`, `iver`, and `cver` are SHA-512 hashes, required
+with `SECURE_BOOT=1`, checked whenever present.
+
 ### Themes
 
-```sh
-make clean && make THEME=nord LUKS=1 LVM=1
+All five themes are compiled in and selected at runtime:
+
+```toml
+theme = "nord"
 ```
 
 Provided: `default`, `nord`, `gruvbox`, `solarized`, `highcontrast`.
+The LUKS unlock prompt uses `default`; the theme applies after
+`config.toml` is verified.
 
 ### Colors look swapped
 
 QEMU/OVMF reports GOP `PixelFormat` one way, lays out the framebuffer
-the other. Default matches QEMU. If reds and blues are interchanged:
+the other. Default (`bgrx`) matches QEMU. If reds and blues are
+interchanged on your firmware:
 
-```sh
-make clean && make GFX_FMT=rgbx ...
+```toml
+gfx_fmt = "rgbx"
 ```
 
 ### Keeping hashes fresh
@@ -208,7 +242,8 @@ make clean && make GFX_FMT=rgbx ...
 Kernel, initramfs, chainload target, or `ivo.efi` changes invalidate
 a hash. The bootloader refuses entries with stale hashes. A
 `pacman -Syu` that replaces the kernel leaves the machine unable to
-boot until the config is re-hashed.
+boot until the config is re-hashed. `ivo status` catches stale hashes
+before you reboot (exit 1, per-entry `kver`/`iver` warning).
 
 Two mitigations:
 
@@ -216,18 +251,10 @@ Two mitigations:
    at the previous kernel.
 
 2. **mkinitcpio post hook.** Install
-   `contrib/initcpio/ivo-sign.hook` to `/etc/initcpio/post/ivo`,
+   `contrib/initcpio/ivo-sign.hook` to `/etc/initcpio/post/ivo` and
    configure `/etc/ivo/sign.conf`. Every initramfs rebuild runs
-   `ivo config hash` (and `config sign` if a key is set). Failure
-   prints a boxed error and exits non-zero, so pacman shows the hook
-   failed.
-
-   ```sh
-   sudo install -Dm644 contrib/initcpio/sign.conf /etc/ivo/sign.conf
-   sudo install -Dm755 contrib/initcpio/ivo-sign.hook /etc/initcpio/post/ivo
-   ```
-
-Edit `/etc/ivo/sign.conf` first: `CONFIG`, `ROOT`, `IVO_SIGN`.
+   `ivo update`. Failure prints a boxed error and exits non-zero, so
+   pacman shows the hook failed.
 
 ## Requirements
 
@@ -248,7 +275,7 @@ By feature:
 | TPM enrollment | `swtpm`, `tpm2-tools` |
 | QEMU testing | `qemu-system-x86_64`, OVMF |
 | Live ISO boot prep | `xorriso` or loopback mount |
-| Enrolling keys in OVMF | `virt-fw-vars` (from `virt-firmware`) |
+| Enrolling keys in OVMF | `virt-fw-vars` or live-guest efivarfs |
 
 Target: x86_64 UEFI. No BIOS, AArch64, 32-bit UEFI.
 

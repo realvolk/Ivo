@@ -157,6 +157,7 @@ static void cmdline_editor_fb(entry_t *e)
         line[k++] = '_';
         line[k] = '\0';
         frame_row(2, line, theme_current.fg);
+        gfx_flush();
 
         char c = hal_getchar_timeout(10);
         if (c == 0) continue;
@@ -209,6 +210,7 @@ static void cmdline_editor_text(entry_t *e)
     con_putc('_');
 
     con_puts("\n\nEnter: save   Esc: cancel\n");
+    gfx_flush();
 
     for (;;) {
         char c = hal_getchar_timeout(10);
@@ -237,6 +239,7 @@ static void cmdline_editor_text(entry_t *e)
         con_clear_row();
         for (size_t i = 0; i < len; i++) con_putc(buf[i]);
         con_putc('_');
+        gfx_flush();
     }
 }
 
@@ -398,6 +401,7 @@ entry_t *menu_select(boot_context_t *ctx)
                 if (remaining != last_shown_s) {
                     last_shown_s = remaining;
                     draw_footer(timeout, remaining);
+                    gfx_flush();
                 }
                 if (elapsed_ms >= timeout_ms)
                     return &entries[visible_idx[selected]];
@@ -434,6 +438,7 @@ entry_t *menu_select(boot_context_t *ctx)
             redraw_row(entries, old, 0, def);
             redraw_row(entries, selected, 1, def);
             draw_footer(timeout, timeout);
+            gfx_flush();
             continue;
         }
 

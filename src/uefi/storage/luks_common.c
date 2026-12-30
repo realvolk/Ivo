@@ -169,15 +169,10 @@ int luks_enabled(void) { return 1; }
 #else
 int luks_enabled(boot_context_t *ctx)
 {
-#ifdef LUKS
     if (!ctx) return 0;
     uint8_t hdr[512];
     if (hal_read_blocks(ctx->boot_lba, 1, hdr) != 0) return 0;
     return memcmp(hdr, "LUKS\xBA\xBE", 6) == 0;
-#else
-    (void)ctx;
-    return 0;
-#endif
 }
 #endif
 

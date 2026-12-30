@@ -2,19 +2,26 @@
 #
 # Lines starting with '#' are comments. Hash fields shown commented
 # below are required with SECURE_BOOT=1 (entries without them are
-# refused) and checked whenever present. Fill with ivo-sign --hash.
+# refused) and checked whenever present. Fill with ivo update.
+#
+# `version` is the rollback counter, managed by ivo update
+# (bumped on each update unless --no-bump).
 
+theme = "default"
+gfx_fmt = "bgrx"
+
+version = 0
 timeout = 5
-default = "Artix"
+default = "linux"
 
-[entries.Artix]
-kernel = "/vmlinuz"
-initrd = "/initrd"
-options = "console=ttyS0 earlyprintk=ttyS0,keep loglevel=7 initrd=initrd label=IVO"
-# kver = ""   # SHA-512 of the kernel, filled by ivo-sign --hash
-# iver = ""   # SHA-512 of the initrd, filled by ivo-sign --hash
+[entries.linux]
+kernel = "/boot/vmlinuz-linux"
+initrd = "/boot/initramfs-linux.img"
+options = "root=UUID=00000000-0000-0000-0000-000000000000 rw"
+# kver = ""   # SHA-512 of the kernel, filled by ivo update
+# iver = ""   # SHA-512 of the initrd, filled by ivo update
 
 [entries.Windows]
 type = "efi-chainload"
 path = "/EFI/Microsoft/Boot/bootmgfw.efi"
-# cver = ""   # SHA-512 of the chainload target, filled by ivo-sign --hash
+# cver = ""   # SHA-512 of the chainload target, filled by ivo update

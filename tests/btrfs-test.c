@@ -56,9 +56,15 @@ int fs_stat(const char *path, size_t *size) {
     return r;
 }
 
-/* The host test reads plain filesystems, never through LUKS. */
+/* The host test reads plain filesystems, never through LUKS or LVM. */
 int luks_active(void) { return 0; }
 int luks_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf) {
+    (void)lba; (void)count; (void)buf;
+    return -1;
+}
+
+int lvm_active(void) { return 0; }
+int lvm_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf) {
     (void)lba; (void)count; (void)buf;
     return -1;
 }

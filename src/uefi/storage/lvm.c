@@ -13,8 +13,6 @@
 
 #include "core.h"
 
-#ifdef LVM
-
 extern int luks_active(void);
 extern int luks_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf);
 
@@ -633,12 +631,3 @@ int lvm_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf)
     }
     return 0;
 }
-
-#else  /* !LVM */
-
-int lvm_init(boot_context_t *ctx) { (void)ctx; return -1; }
-int lvm_active(void) { return 0; }
-int lvm_read_blocks(uint64_t lba, uint32_t count, uint8_t *buf)
-{ (void)lba; (void)count; (void)buf; return -1; }
-
-#endif /* LVM */

@@ -49,4 +49,9 @@ int ivo_parse_uint(const char *s, unsigned long max, unsigned long *out);
 
 int ivo_read_efi_flags(const char *path, char *out, size_t out_size);
 int ivo_find_esp(char *out, size_t out_size);
+
+int ivo_efivar_read(const char *name, uint8_t *buf, size_t *len, size_t cap);
+int ivo_efivar_write(const char *name, const uint8_t *data, size_t len);
+int ivo_efivar_del(const char *name);
+
 #endif

@@ -31,6 +31,9 @@ struct theme {
     const char *header;
 };
 
-extern const struct theme theme_current;
+extern struct theme theme_current;
+
+void theme_init(void);
+int  theme_apply(const char *name);
 
 #endif

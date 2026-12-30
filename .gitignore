@@ -10,6 +10,13 @@ tests/luks2-test
 tests/btrfs-test
 tests/ed25519-test
 tests/sha512-test
+tests/boot-test
+tests/sha256-test
+tests/sha1-test
+tests/pbkdf2-test
+tests/hmac-test
+tests/xts-test
+tests/aes-test
 config.mk
 list.md
 doc/engine.md

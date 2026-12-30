@@ -22,6 +22,7 @@ static void status_row(int row, const char *label, const char *value)
     uint32_t vc = value ? value_color(value) : theme_current.fg;
     frame_row_clear(row);
     frame_row_2col(row, label ? label : "", value, theme_current.fg, vc);
+    gfx_flush();
 }
 
 static void boot_status_begin(const char *entry_name)
@@ -37,6 +38,7 @@ static void boot_status_begin(const char *entry_name)
     buf[i] = '\0';
     frame_row(0, buf, theme_current.fg);
     frame_sep(FRAME_ROWS - 2);
+    gfx_flush();
 }
 
 static int hash_ok(const uint8_t *data, size_t len, const char *expected)
@@ -159,9 +161,11 @@ static int load_kernel(entry_t *entry)
 static int boot_failed(const char *msg)
 {
     status_row(11, msg, "FAILED");
-    frame_row(12, "Press any key to return to the menu.", theme_current.fg_dim);
-    while (hal_getchar_timeout(10) == 0) { }
-    return 0;
+    frame_row(12, "System halted.", theme_current.fg_dim);
+    gfx_flush();
+    luks_wipe_keys();
+    halt();
+    return -1;
 }
 
 static int boot_chainload(entry_t *entry)

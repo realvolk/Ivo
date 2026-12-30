@@ -4,119 +4,225 @@ Environment the code was built and tested in.
 
 ## Hardware
 
-- **Acer N3060 laptop.** InsydeH2O CSM crashes on `int 0x13` before
+- **Acer N3060 laptop.** InsydeH2O. CSM crashes on `int 0x13` before
   stage 2. UEFI works.
-- **H310M / i5-9400F desktop.** AMI Aptio, standard H310M. UEFI only.
+- **H310M / i5-9400F desktop.** AMI Aptio. UEFI only.
 
-QEMU covers the rest: stock Arch OVMF, and a debug OVMF with
-SB + SMM + TPM.
+QEMU: stock Arch OVMF; debug OVMF with SB + SMM + TPM.
 
 ## Build
 
-Feature flags must reach `CFLAGS_EFI`. `LUKS=1` also enables the
-block-device retarget in `hal_init`; without it a LUKS install is
-unreachable.
+`SECURE_BOOT` and `TPM` are the only compile-time flags. LUKS, LVM,
+themes, pixel format are compiled in / runtime.
 
-`-Werror` is off. MinGW headers and codegen produce warnings GCC on
-the host doesn't; promoting them fails the build on unrelated header
-churn.
+`-Werror` is off: MinGW headers and codegen warn where host GCC
+doesn't.
+
+Feature flags must reach `CFLAGS_EFI`.
+
+`IVO_FLAGS:` marker in `.rodata`: compile-time flags plus `ver=`,
+`rel=`, `commit=` (`-dirty` when dirty), `date=`. `ivo status` /
+`ivo install` print it.
 
 ## QEMU notes
 
-- `-enable-kvm -cpu host` on any run with Argon2id. Without KVM a
-  64 MiB keyslot takes minutes.
-- `sleep 1` after `losetup -P`. Partition device nodes are async.
-- OVMF with SB refuses an unsigned `ivo.efi` and drops to shell with
-  "Access Denied". Sign before every boot.
+- `-enable-kvm -cpu host` for Argon2id. Without KVM a 64 MiB keyslot
+  takes minutes.
+- `sleep 1` after `losetup -P` — partition nodes are async.
+- OVMF with SB refuses unsigned `ivo.efi` ("Access Denied"). Sign
+  before every boot.
 - `losetup -a` may show `(deleted)` entries. `sudo losetup -D`.
 - QEMU holds a write lock on the image. Detach between runs.
-- At least 2 GB guest RAM. 200 MB initrd + ESP + live rootfs must
-  fit in usable memory. 512 MB guest: `AllocatePages` fails.
+- ≥2 GB guest RAM. 512 MB guest: `AllocatePages` fails.
+- Raw FAT without GPT boots only while OVMF has a cached entry.
+  Fresh `OVMF_VARS` → PXE. Use GPT + ESP, `-net none -drive
+  if=ide`.
+- `sfdisk` on an image with prior raw FAT leaves the FAT boot
+  sector at LBA 0. `sfdisk --wipe always` or `wipefs --force`.
+- OVMF writes `BootOrder` back to vars on exit. Same vars file, same
+  image, different boot path on subsequent runs. `-net none` +
+  `if=ide` is the reliable combo.
+- `Ivo/FirmwareVer` is written before `config_load`. A boot that
+  panics between (signature invalid, pubkey missing, LUKS fail)
+  leaves `FirmwareVer` set and `ConfigVer` unset. Next boot panics
+  `config version store missing after prior boot`. Fail-closed.
+  Start tests from fresh `OVMF_VARS`. Cannot clear from efivarfs
+  (name contains `/`).
 
 ## Kernel handoff
 
 `EFI_LOAD_FILE2_PROTOCOL_GUID` is
-`4006C0C1-FCB3-403E-996D-4A6C8724E06D`. Kernel
-(`include/linux/efi.h`) and tianocore
-(`MdePkg/Include/Protocol/LoadFile2.h`) both say `E06D`. Ivo had
-`E0DE` for a while; every `LocateDevicePath` searched for the wrong
-value, and the kernel's EFI stub silently fell through to `initrd=`
-with no initrd. One byte.
+`4006C0C1-FCB3-403E-996D-4A6C8724E06D`. Kernel and tianocore both say
+`E06D`. Ivo had `E0DE` for a while; `LocateDevicePath` searched for
+the wrong value and the stub silently fell through to `initrd=` with
+no initrd.
 
 `li.DeviceHandle` on the synthetic LoadedImage is `g_image`, not the
-ESP volume. The kernel stub's `initrd=` fallback opens files on
+ESP volume. The stub's `initrd=` fallback opens files on
 `DeviceHandle`'s filesystem; pointing it at the ESP would allow an
-unhashed initrd. With `g_image`, the fallback finds no filesystem
-and the initrd arrives only through `EFI_LOAD_FILE2_PROTOCOL`.
+unhashed initrd. With `g_image`, the fallback finds no filesystem and
+the initrd arrives only through `EFI_LOAD_FILE2_PROTOCOL`.
 
 ## LUKS2
 
-**Secondary header magic.** `"SKUL\xba\xbe"` — the four ASCII letters
-reversed, trailing two bytes not swapped. That is how `cryptsetup`
-tells primary from secondary.
+Secondary header magic: `"SKUL\xba\xbe"` — ASCII letters reversed,
+trailing two bytes not swapped. That's how `cryptsetup` tells primary
+from secondary.
 
-**XTS tweak for 4 KiB sectors.** dm-crypt uses the 512-byte sector
-number within the segment plus `iv_tweak`, even when the segment's
-`sector_size` is 4096. Cryptsetup does not set `iv_large_sectors`
-for LUKS. A 4 KiB unit *n* uses tweak `8n + iv_tweak`.
+XTS tweak for 4 KiB sectors: dm-crypt uses the 512-byte sector
+number within the segment plus `iv_tweak`, even when
+`sector_size` is 4096. Cryptsetup doesn't set `iv_large_sectors` for
+LUKS. A 4 KiB unit *n* uses tweak `8n + iv_tweak`.
 
-**Keyslot material offset.** LUKS1 `keyslot[i].key_material_offset`
-is absolute from the partition start. LUKS2 `area.offset` is byte
-offset from the partition start. Different in each version.
+Keyslot material offset: LUKS1 `keyslot[i].key_material_offset` is
+absolute from partition start; LUKS2 `area.offset` is byte offset
+from partition start.
 
-**LUKS1 keyslot material size.** `stripes * key_size`, rounded up to
-a sector. Not `area.size`.
+LUKS1 keyslot material size: `stripes * key_size`, rounded up to a
+sector. Not `area.size`.
+
+## LUKS / LVM detection
+
+`luks_enabled(ctx)` reads `LUKS\xba\xbe` at `ctx->boot_lba`.
+`lvm_init(ctx)` reads the PV label at sector 1. `main.c` falls back
+to `fs_probe_mount(&dev)` when `lvm_init` fails.
+
+Detection decides how to read bytes off the disk. `config.toml`
+decides what to boot.
+
+## Runtime config
+
+`config.toml` top-level keys:
+
+```toml
+theme = "default" | "nord" | "gruvbox" | "solarized" | "highcontrast"
+gfx_fmt = "bgrx" | "rgbx"
+```
+
+Applied after `config_load()`. LUKS unlock prompt and panic screens
+use default theme and `bgrx`.
+
+`frame_init()` must follow `theme_apply()`: themes have different
+`row_height`/`padding`/`content_width` and `frame_init()` caches
+panel geometry.
+
+`gfx_set_format()` flips `g_fb.format`. `pack()` and
+`gfx_blit_glyph()` read it dynamically. Default `bgrx` is the
+QEMU/OVMF swap workaround; `rgbx` trusts GOP `PixelFormat` strictly.
+
+## Shadow framebuffer
+
+`gfx.c` draws into `g_shadow`; `gfx_flush()` copies to
+`g_fb.framebuffer` with one memcpy. Any path writing directly to
+`g_fb.framebuffer` tears or is invisible until the next flush.
+
+Flush sites: `frame_end()` and partial-redraw paths in `menu.c`,
+`con.c`, `shell.c`.
+
+`gfx_init()` allocates the shadow with `hal_allocate_pages`; failure
+falls back to text mode.
+
+## Failed boot entries
+
+`boot_failed()` prints the failed step and "System halted.",
+flushes, wipes LUKS keys, halts. Does not return to the menu.
+`status_row` and `boot_status_begin` flush after each update.
+
+Wrong per-entry password returns to the menu for retry.
+
+Failure messages are mirrored to serial via `hal_puts_serial`
+(`boot_failed`, `status_row`, `mount_entry_iso`, `boot_chainload`,
+`panic`).
+
+`tests/boot-test` covers `boot.c` failure paths on the host
+(`BAD HASH` kernel/initrd, `NOT PE`, missing kernel, `ISO mount
+failed`, `Chainload failed`).
+
+## Config pubkey in UEFI NVRAM
+
+Variable name: `IvoConfigPubKey` — no slash; efivarfs treats `/` as
+path separator and `open(O_CREAT)` on `Ivo/ConfigPubKey-<guid>`
+fails with ENOENT.
+
+Host path:
+`/sys/firmware/efi/efivars/IvoConfigPubKey-1c934930-1918-4354-a1ba-9d6ef5547cd4`
+— 4-byte LE attrs (`0x00000007` = NV | BS | RT) then 32-byte Ed25519
+pubkey, one `write()`.
+
+Bootloader: `ivo_configpubkey_get()` via
+`RuntimeServices->GetVariable`, UCS-2 name. `/` is legal there.
+
+Rotation: `ivo update --key KEY.sec --pub NEW.pub` (or `--pub` alone
+to enroll). No rebuild of `ivo.efi`. PCR 4 unchanged; TPM seal
+survives.
+
+Immutable flag: efivarfs marks non-standard variables immutable.
+`ivo_efivar_del` clears `FS_IOC_SETFLAGS` before unlinking.
+`ivo_efivar_write` overwriting an immutable var fails with `EPERM`
+unless the flag is cleared first.
+
+QEMU enrollment: host efivarfs is not the guest's. Boot a live Linux
+guest with the target `OVMF_VARS` attached, mount efivarfs, write the
+variable from inside the guest:
+
+```bash
+mount -t efivarfs none /sys/firmware/efi/efivars
+printf '\x07\x00\x00\x00' > /tmp/payload
+cat /mnt/key/ivotest.pub >> /tmp/payload
+dd if=/tmp/payload of=/sys/firmware/efi/efivars/IvoConfigPubKey-1c934930-1918-4354-a1ba-9d6ef5547cd4 bs=36
+poweroff
+```
+
+`poweroff`, not `Ctrl-A X`. OVMF writes vars back on clean shutdown.
+
+Guest sees key disk at `/dev/vdb` (raw FAT, mount `/dev/vdb`). Live ISO
+at `/dev/vda`.
 
 ## TPM: PCR 4 changes when ivo.efi changes
 
-Enrollment seals the passphrase under a policy bound to PCR 4 and
-PCR 7. PCR 4 contains firmware's measurement of `ivo.efi`. Every
-rebuild produces a different PCR 4, therefore a sealed object the
-next boot cannot unseal.
-
-Correct behavior. The passphrase prompt is the recovery path. Do not
-rebuild between enrollment and the following unseal boot. A firmware
-update, a bootloader rebuild, or any change to the boot chain
+Enrollment seals to PCR 4 + PCR 7. PCR 4 holds firmware's measurement
+of `ivo.efi`; every rebuild changes it. A sealed object cannot unseal
+after a rebuild. Correct: the passphrase prompt is the recovery path.
+Do not rebuild between enrollment and the following unseal boot.
+Firmware update, bootloader rebuild, or any boot-chain change
 invalidates the seal.
 
-## TPM: PCR 4 extension after the unlock stage
+Key rotation does not change PCR 4.
+
+## TPM: PCR 4 extension after unlock
 
 `main.c` extends PCR 4 with `"ivo: unseal window closed"` after the
-LUKS unlock block. Skipped on the enrollment boot: extending PCR 4
-after the sealed object was created changes the PCR value, and every
-subsequent `PolicyPCR` fails with `TPM_RC_POLICY_FAIL` (0x99D).
+LUKS unlock block. Skipped on the enrollment boot:
+`PolicyPCR` fails with `TPM_RC_POLICY_FAIL` (0x99D).
 
-`main.c` tracks this with a `sealed_this_boot` flag.
+Tracked by `sealed_this_boot`.
 
 ## TPM: salted StartAuthSession fails on swtpm
 
-The TPM path uses a plain policy session: `StartAuthSession` with
+TPM path uses a plain policy session: `StartAuthSession` with
 `tpmKey` and `bind` both `TPM_RH_NULL`, symmetric `TPM_ALG_NULL`, no
 encrypted salt.
 
-A salted session was attempted (RSA-OAEP-SHA256 salt, `"SECRET"`
-label, KDFa session key, AES-128-CFB parameters). Under swtpm this
-fails with `TPM_RC_VALUE | param 2` (0x2C4) on `StartAuthSession`.
-Parameter 2 is `encryptedSalt`.
+Salted session (RSA-OAEP-SHA256 salt, `"SECRET"` label, KDFa session
+key, AES-128-CFB params) fails under swtpm with
+`TPM_RC_VALUE | param 2` (0x2C4) on `StartAuthSession`. Param 2 is
+`encryptedSalt`. Wire command is well-formed; `tpm2-tools` starts a
+salted session against the same SRK on the same swtpm without error.
+SRK has `restricted|decrypt`. Failure is swtpm's RSA-OAEP ciphertext
+handling.
 
-The wire command is well-formed. `tpm2-tools` starts a salted session
-against the same SRK on the same swtpm instance without error. The
-SRK has `restricted|decrypt`. Failure is in swtpm's handling of the
-RSA-OAEP ciphertext.
-
-Code removed: `tpm_session.c`, `rsa.c`, `rsa.h`, the KDFa helper in
+Removed: `tpm_session.c`, `rsa.c`, `rsa.h`, KDFa helper in
 `tpm_cmd.c`. swtpm state at `/media/hdd/testing/tpm_state`.
 
 With SMM and a CRB trapped by the SMI handler, the unsealed
 passphrase does not cross the TPM bus in a form an external observer
 can read. On QEMU+swtpm the bus is a local socket. Parameter
-encryption is an optimization. Revisit if the threat model changes.
+encryption is an optimization; revisit if the threat model changes.
 
 ## TPM NV counters cannot be tested under QEMU
 
 `tpm_nv.c` defines an NV monotonic counter at `0x01800000` for
-`IVO_RELEASE`. Works on real hardware. Under QEMU it does not, and
-the failure is not in Ivo's code.
+`IVO_RELEASE`. Works on real hardware; not under QEMU.
 
 Reproduce with `tpm2-tools` against a fresh swtpm:
 
@@ -173,32 +279,25 @@ tpm nvincrement rc=0x0000012f    ; not a counter
 nv ensure: increment failed
 ```
 
-Same command, same error as `tpm2-tools`.
-
-### Consequence
-
-`main.c` falls back to the UEFI variable tier when
+Consequence: `main.c` falls back to the UEFI variable tier when
 `tpm_nv_fwver_ensure` returns non-zero. Under QEMU the NV tier is
-never authoritative; every rollback test exercises the variable tier
-only.
+never authoritative; rollback tests exercise the variable tier only.
+NV tier requires hardware whose TPM implements `TPM_NT_COUNTER`.
+Test on real hardware before trusting it.
 
-The NV tier requires hardware whose TPM implements
-`TPM_NT_COUNTER`. Test on real hardware before trusting it.
-
-`tpm2_nvdefine` on a swtpm state where Ivo already defined the
-counter returns `0x14C` (`NV Index already defined`). Wipe state or
-use a different index.
+`tpm2_nvdefine` on a state where Ivo already defined the counter
+returns `0x14C` (`NV Index already defined`). Wipe state or use a
+different index.
 
 ## TPM: swtpm process lifetime
 
-swtpm exits when its last client disconnects. QEMU closing the
+swtpm exits when its last client disconnects; QEMU closing the
 control socket kills it. State on disk survives; restart between
-boots if QEMU has exited.
+boots if QEMU exited.
 
 `startup-clear` resets PCRs to zero on swtpm start. Without it, PCRs
 persist across restarts and OVMF extends them from their previous
-values. Any test that compares PCR values across boots needs
-`startup-clear`.
+values. Tests comparing PCR values across boots need `startup-clear`.
 
 ## TPM: enrollment and unseal test procedure
 
@@ -291,7 +390,7 @@ rc=0x98E` (`TPM_RC_AUTH_FAIL`), fall through to the LUKS prompt.
 
 ## QEMU recipes
 
-**UEFI with Secure Boot.**
+UEFI with Secure Boot.
 
 ```bash
 sudo sbctl create-keys
@@ -319,8 +418,8 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8192 -machine q35 \
     -serial stdio
 ```
 
-**UEFI with TPM.** Stock Arch firmware has SB but not SMM. A debug
-OVMF built with `-D SECURE_BOOT_ENABLE -D TPM_ENABLE -D TPM2_ENABLE
+UEFI with TPM. Stock Arch firmware has SB but not SMM. A debug OVMF
+built with `-D SECURE_BOOT_ENABLE -D TPM_ENABLE -D TPM2_ENABLE
 -D SMM_REQUIRE` is required. Point `-drive ...OVMF_CODE...` at that
 build's `OVMF_CODE.secboot.4m.fd`.
 
@@ -375,27 +474,26 @@ cat /sys/class/tpm/tpm0/pcr-sha256/8
   PCR values.
 - `tpm2_flushcontext -t` and `-s` before `tpm2_create`. swtpm has few
   volatile object slots.
-- `pkill -TERM swtpm`, not `-KILL`. SIGKILL doesn't flush state, and
-  the next start won't see the primary.
+- `pkill -TERM swtpm`, not `-KILL`. SIGKILL doesn't flush state; the
+  next start won't see the primary.
 - Verify the same blob unseals on host and in guest before trusting
   the enrollment.
 
 ## Per-entry password hashes
 
-`password_hash` in an entry accepts one format:
+`password_hash` accepts one format:
 
     pbkdf2-sha256:<iterations>:<salt-hex-32>:<hash-hex-64>
 
-Salt is 16 bytes, hash is 32. Per-entry, random. Part of the signed
-config.
+Salt 16 bytes, hash 32. Per-entry, random. Part of the signed config.
 
-Generate one:
+Generate:
 
-    tools/ivo-keygen --password-hash
+    tools/ivo make password-hash
     # Password: <type, no echo>
     # pbkdf2-sha256:200000:<hex>:<hex>
 
-Drop the output into the entry. Rehash + re-sign the config. The
+Drop the output into the entry, `ivo update --key KEY.sec`. The
 prompt is required before booting or before the cmdline editor; once
 proven in a boot the entry stays unlocked for that boot.
 
@@ -454,7 +552,9 @@ sudo cryptsetup close ivo-root
 sudo losetup -d "$LOOP"
 ```
 
-Then `ivo-sign --hash`, `--sign`, `make install ESP=<mounted esp>`.
+Then `sudo tools/ivo update --hash-only --config /mnt/…/ivo/config.toml
+--root /mnt/…` (and `--key` to sign), `make install ESP=<mounted
+esp>`.
 
 btrfs subvolume test: plain image, no LUKS/LVM. p1 FAT32 ESP, p2
 btrfs. Create `@`, `@home`, `@snapshots`. Kernel and initrd in
@@ -464,8 +564,12 @@ selection must pick p2, not the ESP.
 
 ## USB
 
-Test sticks: `ivo-install --target usb`. Real installs to real disks:
-`ivo-install --target uefi`. Not exercised outside QEMU.
+Test sticks: `ivo make usb`. Real installs to real disks:
+`ivo install`. Not exercised outside QEMU.
+
+`usb.c` `resolve_disk` reads size from `/sys/class/block/<name>/size`
+(sectors × 512), same source `find_part_node` uses for partitions.
+`BLKGETSIZE64` misreports on loop devices.
 
 ## Post-config-update procedure
 
@@ -480,21 +584,19 @@ Invalidates a hash in `config.toml`:
 Recovery, config filesystem at `/mnt/ivo-root`:
 
 ```bash
-sudo tools/ivo-sign --hash   --config /mnt/ivo-root/ivo/config.toml --root /mnt/ivo-root
-sudo tools/ivo-sign --sign   --config /mnt/ivo-root/ivo/config.toml --key /tmp/ivo-test.sec
-sudo tools/ivo-sign --verify --config /mnt/ivo-root/ivo/config.toml --pub /tmp/ivo-test.pub
+sudo tools/ivo update --hash-only --config /mnt/ivo-root/ivo/config.toml --root /mnt/ivo-root
+sudo tools/ivo update --sign-only --config /mnt/ivo-root/ivo/config.toml --key /tmp/ivo-test.sec
 ```
 
 ## Key rotation
 
 Lost `/tmp/ivo-test.sec`:
 
-1. `tools/ivo-keygen --out-prefix /tmp/ivo-test`
-2. `cp /tmp/ivo-test.h src/uefi/security/secure_boot_pubkey.h`
-3. Rebuild `ivo.efi`
-4. `sbctl sign -s ivo.efi`
-5. Copy to the ESP
-6. Re-sign `config.toml`
+1. `tools/ivo make key --out-prefix /tmp/ivo-test`
+2. `sudo tools/ivo update --key /tmp/ivo-test.sec --pub /tmp/ivo-test.pub`
+3. Re-sign `config.toml` (`ivo update --key /tmp/ivo-test.sec`)
+
+No rebuild. PCR 4 unchanged; TPM seal survives.
 
 Lost `/var/lib/sbctl/keys/`: re-enroll PK/KEK/db in OVMF_VARS,
 re-sign every binary.
